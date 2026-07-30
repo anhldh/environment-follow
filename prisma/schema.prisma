@@ -1,0 +1,96 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client"
+  output   = "../generated/prisma"
+}
+
+datasource db {
+  provider = "sqlite"
+}
+
+model Device {
+  id         String    @id
+  name       String
+  location   String?
+  apiKeyHash String?   @unique
+  lastSeenAt DateTime?
+  /// Da gui tin "mat ket noi" cho lan ngat nay chua. Xoa ve null khi thiet bi
+  /// gui ban tin tro lai, de lan ngat sau van duoc bao.
+  offlineNotifiedAt DateTime?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  readings   Reading[]
+  thresholds Threshold[]
+  alerts     Alert[]
+}
+
+/// Mot lan doc cua ca board: cam bien CO2 (co2/co2Temp/co2Humidity)
+/// va cam bien nhiet-am chinh (mainTemp/mainHumidity).
+/// Tat ca nullable de mot cam bien loi khong chan ca ban tin.
+model Reading {
+  id           Int      @id @default(autoincrement())
+  deviceId     String
+  co2          Float?
+  co2Temp      Float?
+  co2Humidity  Float?
+  mainTemp     Float?
+  mainHumidity Float?
+  rssi         Int?
+  recordedAt   DateTime
+  receivedAt   DateTime @default(now())
+
+  device Device @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+
+  // Chong ghi trung khi ESP32 retry; cung la index chinh cho query theo thoi gian.
+  @@unique([deviceId, recordedAt])
+}
+
+/// Nguong canh bao cho tung metric cua tung device.
+/// metric: "co2" | "co2Temp" | "co2Humidity" | "mainTemp" | "mainHumidity"
+/// (SQLite khong ho tro enum trong Prisma nen dung String)
+model Threshold {
+  id        Int      @id @default(autoincrement())
+  deviceId  String
+  metric    String
+  min       Float?
+  max       Float?
+  enabled   Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  device Device  @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+  alerts Alert[]
+
+  @@unique([deviceId, metric])
+}
+
+/// Mot alert = mot DOT vuot nguong (startedAt -> resolvedAt), khong phai moi lan
+/// doc vuot nguong -- neu khong se sinh 1 row/phut khi vuot nguong keo dai.
+model Alert {
+  id            Int       @id @default(autoincrement())
+  deviceId      String
+  thresholdId   Int
+  metric        String
+  /// "BELOW_MIN" | "ABOVE_MAX"
+  kind          String
+  limitValue    Float
+  triggerValue  Float
+  peakValue     Float
+  startedAt     DateTime  @default(now())
+  resolvedAt    DateTime?
+  resolvedValue Float?
+  /// Moc da gui Telegram cho dot nay. Null = chua gui. Nho cot nay ma luat
+  /// "vuot lien tuc 5 phut" chi ban dung mot tin, thay vi mot tin moi phut
+  /// ke tu phut thu 5.
+  notifiedAt    DateTime?
+
+  device    Device    @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+  threshold Threshold @relation(fields: [thresholdId], references: [id], onDelete: Cascade)
+
+  @@index([deviceId, startedAt])
+  // Tim nhanh alert dang mo cua 1 metric
+  @@index([deviceId, metric, resolvedAt])
+}
