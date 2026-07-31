@@ -1,0 +1,26 @@
+node_modules
+.next
+.git
+.gitignore
+
+# Native module cua better-sqlite3 build cho macOS khong chay duoc trong
+# container Linux -- phai de container tu cai lai, dung copy vao.
+generated
+
+# DB cua may dev: du lieu that nam trong volume /data
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+
+.env
+.env.*
+.claude
+.windsurf
+.agents
+docs
+README.md
+CLAUDE.md
+Dockerfile
+.dockerignore
+docker-compose.yml

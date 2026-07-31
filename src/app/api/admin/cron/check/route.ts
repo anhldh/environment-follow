@@ -2,18 +2,19 @@ import { timingSafeEqual } from "node:crypto";
 import { NextResponse } from "next/server";
 
 import { notifyDueAlerts, notifyOfflineDevices } from "@/lib/notify";
-import { isTelegramConfigured } from "@/lib/telegram";
+import { isTelegramConfigured, telegramCircuitState } from "@/lib/telegram";
 
 export const dynamic = "force-dynamic";
 
 /**
- * Job dinh ky. Nhan ca GET va POST vi moi noi goi mot kieu:
+ * Job dinh ky — ADMIN.
  *
- *   VPS / Raspberry Pi   crontab: curl -H "Authorization: Bearer $CRON_SECRET" ...
- *   Vercel Cron          gui GET, tu kem header Authorization: Bearer $CRON_SECRET
- *   Cloudflare Worker    fetch() theo scheduled handler
+ * Nam duoi /api/admin/* nen tu duoc Cloudflare Access che chan them mot lop.
+ * Cron chay ngay tren VPS goi vao 127.0.0.1 nen khong di qua Cloudflare, khong
+ * bi Access hoi gi -- va CRON_SECRET van la lop bao ve o tang ung dung.
  *
- * Nho vay chon noi deploy sau cung duoc, khong phai viet lai gi.
+ * Nhan ca GET va POST de doi noi deploy khong phai viet lai (Vercel Cron gui
+ * GET, crontab thuong dung POST).
  *
  * Viec duy nhat chi cho nay lam duoc ma ingest khong: phat hien thiet bi da
  * ngung gui. Phan canh bao nguong goi lai o day chi de chac chan, khong trung
@@ -21,7 +22,7 @@ export const dynamic = "force-dynamic";
  */
 function authorize(request: Request) {
   const secret = process.env.CRON_SECRET;
-  if (!secret) return { ok: false as const, status: 500, error: "Chua dat CRON_SECRET" };
+  if (!secret) return { ok: false as const, status: 500, error: "Chưa đặt CRON_SECRET" };
 
   const provided = request.headers.get("authorization") ?? "";
   const expected = `Bearer ${secret}`;
@@ -29,7 +30,7 @@ function authorize(request: Request) {
   const a = Buffer.from(provided);
   const b = Buffer.from(expected);
   if (a.length !== b.length || !timingSafeEqual(a, b)) {
-    return { ok: false as const, status: 401, error: "Khong duoc phep" };
+    return { ok: false as const, status: 401, error: "Không được phép" };
   }
 
   return { ok: true as const };
@@ -37,14 +38,16 @@ function authorize(request: Request) {
 
 async function run() {
   const now = new Date();
-  const [alerts, devices] = [
-    await notifyDueAlerts(now),
-    await notifyOfflineDevices(now),
-  ];
+  const alerts = await notifyDueAlerts(now);
+  const devices = await notifyOfflineDevices(now);
 
   return NextResponse.json({
     ranAt: now.toISOString(),
-    telegramConfigured: isTelegramConfigured(),
+    telegram: {
+      configured: isTelegramConfigured(),
+      // `open: true` = da that bai lien tiep nen dang tam ngung goi.
+      circuit: telegramCircuitState(),
+    },
     alerts,
     devices,
   });

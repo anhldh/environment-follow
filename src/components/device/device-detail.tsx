@@ -11,28 +11,14 @@ import { DeviceStatusBadge } from "@/components/device/device-status-badge";
 import { RangePicker } from "@/components/device/range-picker";
 import { ReadingChart } from "@/components/device/reading-chart";
 import { MetricTile } from "@/components/metrics/metric-tile";
-import { AlertTable } from "@/components/alerts/alert-table";
-import { ThresholdForm } from "@/components/thresholds/threshold-form";
 import { usePolling } from "@/hooks/use-polling";
 import { useTimeAnchor } from "@/hooks/use-time-anchor";
-import { METRICS, type Metric } from "@/lib/metrics";
+import { METRICS, METRIC_INFO, type Metric } from "@/lib/metrics";
 import { DEFAULT_RANGE, buildReadingsUrl, getRangePreset, type RangeId } from "@/lib/ranges";
+import { breachedMetrics } from "@/lib/breach";
 import { formatAge } from "@/lib/format";
 import { OFFLINE_AFTER_MS } from "@/lib/device-status";
-import type {
-  AlertsResponse,
-  LatestResponse,
-  ReadingsResponse,
-  ThresholdDto,
-  ThresholdsResponse,
-} from "@/lib/api-types";
-
-/**
- * Tham chieu co dinh cho truong hop chua tai xong. Neu viet `?? []` ngay tai
- * cho dung thi moi lan render se ra mot mang moi, va ThresholdForm -- von so
- * sanh tham chieu de biet khi nao nap lai form -- se lap vo han.
- */
-const NO_THRESHOLDS: ThresholdDto[] = [];
+import type { LatestResponse, ReadingsResponse, ThresholdDto } from "@/lib/api-types";
 
 const CHART_GROUPS: { title: string; unit: string; metrics: Metric[] }[] = [
   { title: "CO2", unit: "ppm", metrics: ["co2"] },
@@ -40,25 +26,24 @@ const CHART_GROUPS: { title: string; unit: string; metrics: Metric[] }[] = [
   { title: "Độ ẩm", unit: "%", metrics: ["mainHumidity", "co2Humidity"] },
 ];
 
+const NO_THRESHOLDS: ThresholdDto[] = [];
+
+/**
+ * Trang chi tiet — PUBLIC.
+ *
+ * Khong co form nguong va khong co lich su canh bao: hai thu do nam trong
+ * /admin, sau Cloudflare Access. Cai o lai la nguong (public) de ve duong
+ * tran/san tren bieu do va to do o so khi gia tri hien tai dang vuot.
+ */
 export function DeviceDetail({ deviceId }: { deviceId: string }) {
   const [rangeId, setRangeId] = useState<RangeId>(DEFAULT_RANGE);
   const encoded = encodeURIComponent(deviceId);
-
   const anchorMs = useTimeAnchor();
 
   const latest = usePolling<LatestResponse>(`/api/devices/${encoded}/latest`, 10_000);
   // URL doi theo moc phut, nen bieu do tu lam moi moi phut ma khong can interval.
   const readings = usePolling<ReadingsResponse>(
     anchorMs === 0 ? null : buildReadingsUrl(deviceId, rangeId, anchorMs),
-    0,
-  );
-  const alerts = usePolling<AlertsResponse>(
-    `/api/devices/${encoded}/alerts?status=all&limit=50`,
-    30_000,
-  );
-  // Nguong chi doi khi nguoi dung sua -> khong poll, tu refresh sau khi luu.
-  const thresholds = usePolling<ThresholdsResponse>(
-    `/api/devices/${encoded}/thresholds`,
     0,
   );
 
@@ -76,8 +61,9 @@ export function DeviceDetail({ deviceId }: { deviceId: string }) {
     return <Skeleton className="h-64 w-full" />;
   }
 
-  const { device, reading, readingAgeSeconds, openAlerts } = latest.data;
-  const breached = new Set(openAlerts.map((alert) => alert.metric));
+  const { device, reading, readingAgeSeconds } = latest.data;
+  const thresholds = latest.data.thresholds ?? NO_THRESHOLDS;
+  const breached = breachedMetrics(reading, thresholds);
   const stale = (readingAgeSeconds ?? 0) * 1000 > OFFLINE_AFTER_MS;
   const spanMs = getRangePreset(rangeId).spanMs;
   const points = readings.data?.points ?? [];
@@ -106,7 +92,6 @@ export function DeviceDetail({ deviceId }: { deviceId: string }) {
               onClick={() => {
                 latest.refresh();
                 readings.refresh();
-                alerts.refresh();
               }}
             >
               <RefreshCw className="size-3.5" />
@@ -130,11 +115,12 @@ export function DeviceDetail({ deviceId }: { deviceId: string }) {
         </CardContent>
       </Card>
 
-      {openAlerts.length > 0 ? (
+      {breached.size > 0 && !stale ? (
         <Card className="border-destructive/40">
           <CardContent className="flex items-center gap-2 py-3 text-sm text-destructive">
             <AlertTriangle className="size-4 shrink-0" />
-            Đang có {openAlerts.length} chỉ số vượt ngưỡng
+            Đang vượt ngưỡng:{" "}
+            {[...breached].map((metric) => METRIC_INFO[metric].label).join(", ")}
           </CardContent>
         </Card>
       ) : null}
@@ -159,23 +145,12 @@ export function DeviceDetail({ deviceId }: { deviceId: string }) {
               unit={group.unit}
               metrics={group.metrics}
               points={points}
-              thresholds={thresholds.data?.thresholds ?? NO_THRESHOLDS}
+              thresholds={thresholds}
               spanMs={spanMs}
             />
           ))}
         </div>
       )}
-
-      <AlertTable alerts={alerts.data?.alerts ?? []} title="Lịch sử cảnh báo" />
-
-      <ThresholdForm
-        deviceId={deviceId}
-        thresholds={thresholds.data?.thresholds ?? NO_THRESHOLDS}
-        onSaved={() => {
-          thresholds.refresh();
-          latest.refresh();
-        }}
-      />
     </div>
   );
 }

@@ -15,6 +15,9 @@ const geistMono = Geist_Mono({
 export const metadata: Metadata = {
   title: "Theo dõi môi trường",
   description: "Dashboard CO2, nhiệt độ và độ ẩm từ ESP32-S3",
+  icons: {
+    icon: "/favicon.svg",
+  },
 };
 
 export default function RootLayout({
