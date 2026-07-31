@@ -5,9 +5,14 @@ import { deviceStatus } from "@/lib/device-status";
 export const dynamic = "force-dynamic";
 
 /**
- * GET /api/devices/:deviceId/latest
- * Gia tri moi nhat + tuoi cua so lieu, de dashboard giu hien thi khi chua co
- * ban tin moi va van bao duoc la du lieu da cu.
+ * GET /api/devices/:deviceId/latest — PUBLIC.
+ *
+ * Tra ve gia tri moi nhat, tuoi cua so lieu, va nguong dang dat.
+ *
+ * Truoc day endpoint nay con tra `openAlerts`. Da bo: lich su canh bao thuoc
+ * nhom admin, con dashboard chi can nguong de tu doi chieu xem gia tri hien
+ * tai co dang vuot khong (xem src/lib/breach.ts). Kem nguong o day de moi the
+ * thiet bi ngoai trang chu chi ton mot request thay vi hai.
  */
 export async function GET(
   _request: Request,
@@ -24,14 +29,14 @@ export async function GET(
   }
 
   const now = new Date();
-  const [reading, openAlerts] = await Promise.all([
+  const [reading, thresholds] = await Promise.all([
     prisma.reading.findFirst({
       where: { deviceId },
       orderBy: { recordedAt: "desc" },
     }),
-    prisma.alert.findMany({
-      where: { deviceId, resolvedAt: null },
-      orderBy: { startedAt: "desc" },
+    prisma.threshold.findMany({
+      where: { deviceId },
+      orderBy: { metric: "asc" },
     }),
   ]);
 
@@ -41,6 +46,6 @@ export async function GET(
     readingAgeSeconds: reading
       ? Math.round((now.getTime() - reading.recordedAt.getTime()) / 1000)
       : null,
-    openAlerts,
+    thresholds,
   });
 }

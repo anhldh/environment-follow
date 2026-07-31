@@ -1,10 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { AlertTriangle, ChevronRight } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
 import { MetricTile } from "@/components/metrics/metric-tile";
@@ -13,12 +12,20 @@ import { Sparkline } from "@/components/device/sparkline";
 import { usePolling } from "@/hooks/use-polling";
 import { useTimeAnchor } from "@/hooks/use-time-anchor";
 import { buildReadingsUrl } from "@/lib/ranges";
+import { breachedMetrics } from "@/lib/breach";
 import { formatAge } from "@/lib/format";
 import { OFFLINE_AFTER_MS } from "@/lib/device-status";
 import type { DeviceSummary, LatestResponse, ReadingsResponse } from "@/lib/api-types";
-import type { Metric } from "@/lib/metrics";
+import { METRIC_INFO, type Metric } from "@/lib/metrics";
 
 const SUMMARY_METRICS: Metric[] = ["co2", "mainTemp", "mainHumidity"];
+
+/**
+ * Thu tu uu tien chon metric cho sparkline. CO2 la chi so dang quan tam nhat,
+ * nhung khi chua gan cam bien CO2 (hoac no dang loi) thi ve nhiet do con hon
+ * de o trong.
+ */
+const SPARKLINE_PRIORITY: Metric[] = ["co2", "mainTemp", "mainHumidity", "co2Temp"];
 
 export function DeviceCard({ device }: { device: DeviceSummary }) {
   const latest = usePolling<LatestResponse>(
@@ -34,9 +41,14 @@ export function DeviceCard({ device }: { device: DeviceSummary }) {
   );
 
   const reading = latest.data?.reading;
-  const openAlerts = latest.data?.openAlerts ?? [];
-  const breached = new Set(openAlerts.map((alert) => alert.metric));
+  const breached = breachedMetrics(reading, latest.data?.thresholds ?? []);
   const stale = (latest.data?.readingAgeSeconds ?? 0) * 1000 > OFFLINE_AFTER_MS;
+
+  const points = history.data?.points ?? [];
+  const sparklineMetric =
+    SPARKLINE_PRIORITY.find((metric) =>
+      points.some((point) => point[metric] !== undefined),
+    ) ?? "co2";
 
   return (
     <Card className="transition-colors hover:border-ring/40">
@@ -75,15 +87,13 @@ export function DeviceCard({ device }: { device: DeviceSummary }) {
         {history.isLoading ? (
           <Skeleton className="h-11 w-full" />
         ) : (
-          <Sparkline points={history.data?.points ?? []} metric="co2" />
+          <div className="space-y-1">
+            <p className="text-xs text-muted-foreground">
+              {METRIC_INFO[sparklineMetric].label} · 6 giờ
+            </p>
+            <Sparkline points={points} metric={sparklineMetric} />
+          </div>
         )}
-
-        {openAlerts.length > 0 ? (
-          <Badge variant="destructive" className="gap-1.5">
-            <AlertTriangle className="size-3" />
-            {openAlerts.length} cảnh báo đang mở
-          </Badge>
-        ) : null}
 
         <Separator />
 

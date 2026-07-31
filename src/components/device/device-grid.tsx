@@ -1,5 +1,7 @@
 "use client";
 
+import Link from "next/link";
+
 import { Card, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { DeviceCard } from "@/components/device/device-card";
@@ -36,9 +38,12 @@ export function DeviceGrid() {
       <Card>
         <CardContent className="space-y-2 py-8 text-center">
           <p className="text-sm text-muted-foreground">Chưa có thiết bị nào.</p>
-          <code className="inline-block rounded bg-muted px-2 py-1 text-xs">
-            node scripts/create-device.mjs esp32-s3-01 &quot;Phòng làm việc&quot;
-          </code>
+          <Link
+            href="/admin"
+            className="inline-block text-sm text-primary hover:underline"
+          >
+            Thêm thiết bị trong trang cấu hình
+          </Link>
         </CardContent>
       </Card>
     );

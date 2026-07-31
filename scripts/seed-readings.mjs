@@ -7,6 +7,7 @@
  * nhiet do theo chu ky ngay. Chay lai se ghi de dung khoang thoi gian do.
  */
 import { DatabaseSync } from "node:sqlite";
+import { loadEnv } from "./env.mjs";
 
 const [deviceId, hoursArg] = process.argv.slice(2);
 const hours = Number(hoursArg ?? 48);
@@ -16,7 +17,7 @@ if (!deviceId || !Number.isFinite(hours) || hours <= 0) {
   process.exit(1);
 }
 
-process.loadEnvFile(".env");
+loadEnv();
 const db = new DatabaseSync(process.env.DATABASE_URL.slice("file:".length));
 db.exec("PRAGMA foreign_keys = ON");
 

@@ -60,22 +60,25 @@ export function ThresholdForm({
     setError(null);
 
     try {
-      const base = `/api/devices/${encodeURIComponent(deviceId)}/thresholds`;
+      // Ghi nguong nam duoi /api/admin/* -> sau Cloudflare Access.
       const isEmpty = draft.min.trim() === "" && draft.max.trim() === "";
 
       // Xoa het ca hai o = go nguong cho metric nay.
-      const response = isEmpty
-        ? await fetch(`${base}?metric=${metric}`, { method: "DELETE" })
-        : await fetch(base, {
-            method: "PUT",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({
-              metric,
-              min: draft.min.trim() === "" ? null : Number(draft.min),
-              max: draft.max.trim() === "" ? null : Number(draft.max),
-              enabled: draft.enabled,
-            }),
-          });
+      const response = await fetch("/api/admin/thresholds", {
+        method: isEmpty ? "DELETE" : "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(
+          isEmpty
+            ? { deviceId, metric }
+            : {
+                deviceId,
+                metric,
+                min: draft.min.trim() === "" ? null : Number(draft.min),
+                max: draft.max.trim() === "" ? null : Number(draft.max),
+                enabled: draft.enabled,
+              },
+        ),
+      });
 
       const body = await response.json();
       if (!response.ok) throw new Error(body?.error ?? `HTTP ${response.status}`);

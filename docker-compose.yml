@@ -1,0 +1,80 @@
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    environment:
+      # Ghi de gia tri trong .env: trong container, DB nam tren volume.
+      DATABASE_URL: file:/data/dev.db
+      TZ: ${TZ:-Asia/Ho_Chi_Minh}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+      CRON_SECRET: ${CRON_SECRET:?can dat CRON_SECRET trong .env}
+    volumes:
+      - db:/data
+    # KHONG khai bao `ports`. App chi ton tai trong mang noi bo cua compose nen
+    # khong the goi tu ngoai bang ip:3000 -- cloudflared la duong duy nhat vao.
+    # Day chinh la thay cho viec "bind 127.0.0.1": Docker khong mo cong nao ca.
+    # Bo comment 2 dong duoi neu can go loi truc tiep tren VPS.
+    # ports:
+    #   - "127.0.0.1:3000:3000"
+    healthcheck:
+      # Danh vao DB that, khong chi kiem tra cong da mo.
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:3000/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      # Token cua tunnel kieu remotely-managed, lay o Zero Trust dashboard.
+      # Public hostname cua tunnel tro vao http://app:3000 -- `app` la ten
+      # service, Docker DNS tu phan giai trong mang cua compose.
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN:?can dat TUNNEL_TOKEN trong .env}
+    depends_on:
+      app:
+        condition: service_healthy
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # Job dinh ky. Goi qua mang noi bo nen khong di qua Cloudflare, khong vuong
+  # Access, khong can TLS -- CRON_SECRET van la lop bao ve o tang ung dung.
+  #
+  # Viec duy nhat no lam ma ingest khong lam duoc: phat hien thiet bi ngung gui.
+  cron:
+    image: curlimages/curl:latest
+    restart: unless-stopped
+    environment:
+      CRON_SECRET: ${CRON_SECRET:?}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        while true; do
+          sleep 120
+          curl -fsS -X POST \
+            -H "Authorization: Bearer $$CRON_SECRET" \
+            http://app:3000/api/admin/cron/check > /dev/null \
+            || echo "[cron] that bai luc $$(date -Iseconds)"
+        done
+    depends_on:
+      app:
+        condition: service_healthy
+    logging:
+      driver: json-file
+      options:
+        max-size: "1m"
+        max-file: "2"
+
+volumes:
+  db:

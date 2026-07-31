@@ -26,33 +26,85 @@ node scripts/create-device.mjs esp32-s3-01 "Phòng làm việc" "Tầng 2"
 }
 ```
 
-- Mọi metric đều tùy chọn, nhưng phải có ít nhất một giá trị — một cảm biến chết không chặn cả bản tin.
+- Mọi metric đều tùy chọn, chỉ cần **ít nhất một giá trị khả dĩ**. Chưa gắn cảm biến CO2 thì gửi `{"mainTemp":26.6,"mainHumidity":62}` là đủ.
 - `recordedAt` nhận chuỗi ISO hoặc epoch seconds. Bỏ trống thì lấy giờ server, làm tròn xuống giây.
 - Idempotent theo `(deviceId, recordedAt)`: retry cùng mốc thời gian ghi đè, không tạo bản trùng. **Nếu ESP32 không có NTP thì hãy tự gửi một `recordedAt` ổn định khi retry**, nếu không mỗi lần retry sẽ là một bản ghi mới.
-- Trả `201 { id, recordedAt, alerts: { opened, resolved } }`.
-- `401` key sai, `422` dữ liệu ngoài khoảng hợp lệ.
+- Trả `201 { id, recordedAt, rejected, alerts, notified }`.
+- `401` key sai, `400` body không phải JSON, `422` không còn giá trị nào dùng được.
+
+### Một cảm biến lỗi không làm mất cảm biến khác
+
+Field nào sai kiểu hoặc trả số không khả dĩ thì **chỉ field đó bị bỏ**, phần còn lại vẫn được lưu, và danh sách bị bỏ trả về trong `rejected`:
+
+```json
+POST { "mainTemp": 26.6, "mainHumidity": 62, "co2": 65535 }
+
+201 {
+  "id": 1234,
+  "rejected": ["co2: 65535 không khả dĩ (mong đợi từ 250–40000)"],
+  "alerts": { "opened": [], "resolved": [] }
+}
+```
+
+Nhiệt độ và độ ẩm vào DB bình thường, `co2` lưu `NULL`. **Firmware nên log `rejected`** — server trả 201 nhưng đó là dấu hiệu cảm biến đang lỗi.
+
+Chỉ khi *không còn giá trị nào* dùng được thì mới `422`.
+
+Khoảng khả dĩ ở `src/lib/metrics.ts`, mục đích là loại số canh của cảm biến lỗi chứ không phải đánh giá tốt/xấu (việc đó thuộc ngưỡng cảnh báo):
+
+| Metric | Khả dĩ | Vì sao |
+|---|---|---|
+| `co2` | 250–40000 ppm | Ngoài trời đã ~420 ppm nên 0 ppm là bất khả thi; SCD30 lỗi I2C hay trả 65535 |
+| `co2Temp`, `mainTemp` | −40–125 °C | Đúng dải của SHT31 |
+| `co2Humidity`, `mainHumidity` | 0–100 %, **không tính hai đầu** | Đúng 0% hoặc 100% gần như luôn là cảm biến kịch biên |
+| `rssi` | −120–0 dBm | |
+
+Lưu ý cho firmware: **bỏ hẳn key ra khỏi JSON** khi đọc lỗi, đừng gửi `0`. Với `co2` thì 0 đã bị chặn, nhưng `mainTemp: 0` là 0 °C hoàn toàn hợp lệ — server không có cách nào biết đó là số rác.
+
+Alert của một metric **không** tự đóng khi bản tin thiếu metric đó: vắng số liệu không phải bằng chứng là đã hết vượt ngưỡng.
 
 `GET /api/ingest` — kiểm tra key và đồng bộ giờ trước khi bắt đầu gửi.
 
-## Dashboard (không cần auth — chỉ dành cho mạng nội bộ)
+## Public — không cần auth
+
+Ai có link cũng xem được. Cloudflare Access không cấu hình gì cho nhóm này.
 
 | Endpoint | Dùng cho |
 |---|---|
 | `GET /api/devices` | Danh sách device + trạng thái online |
-| `GET /api/devices/:id/latest` | Giá trị mới nhất, `readingAgeSeconds`, alert đang mở |
-| `GET /api/devices/:id/readings?from&to&bucket=raw\|5m\|15m\|hour\|day` | Biểu đồ; mặc định 24h, raw |
-| `GET /api/devices/:id/alerts?status=open\|all&limit=` | Lịch sử cảnh báo |
-| `GET \| PUT \| DELETE /api/devices/:id/thresholds` | Cấu hình ngưỡng |
+| `GET /api/devices/:id/latest` | Giá trị mới nhất, `readingAgeSeconds`, ngưỡng đang đặt |
+| `GET /api/devices/:id/readings?from&to&bucket=raw\|5m\|15m\|hour\|day` | Biểu đồ |
+| `GET /api/devices/:id/thresholds` | Đường trần/sàn trên biểu đồ |
 
-Đặt ngưỡng:
+Trang `/` và `/devices/[id]` thuộc nhóm này.
+
+`latest` **không** trả lịch sử cảnh báo. Dashboard tô đỏ ô số bằng cách tự đối chiếu giá trị hiện tại với ngưỡng (`src/lib/breach.ts`) — kết quả còn đúng thời điểm hơn, vì `Alert` chỉ mở sau khi vượt đủ lâu còn đây là "ngay bây giờ đang vượt".
+
+`points` luôn có dạng `{ t, count, <metric> }`; với bucket gộp thì `<metric>` là trung bình và có thêm `<metric>Min` / `<metric>Max`, nên biểu đồ vẽ cùng một key ở mọi mức zoom.
+
+## Admin — sau Cloudflare Access
+
+| Endpoint | Dùng cho |
+|---|---|
+| `PUT \| DELETE /api/admin/thresholds` | Đặt / gỡ ngưỡng, `deviceId` nằm trong body |
+| `GET /api/admin/alerts?deviceId=&status=open\|all&limit=` | Lịch sử cảnh báo |
+| `POST /api/admin/devices` | Tạo thiết bị, trả `apiKey` một lần duy nhất |
+| `POST /api/admin/devices/:id/key` | Xoay API key |
+| `GET /api/admin/devices/:id` | Thiết bị + số bản ghi hiện có |
+| `DELETE /api/admin/devices/:id` | Xoá vĩnh viễn, body `{ confirm: "DELETE", name }` |
+| `GET \| POST /api/admin/cron/check` | Job định kỳ, thêm `CRON_SECRET` |
+
+Trang `/admin` và `/admin/devices/[id]` thuộc nhóm này.
 
 ```bash
-curl -X PUT localhost:3000/api/devices/esp32-s3-01/thresholds \
+curl -X PUT localhost:3000/api/admin/thresholds \
   -H 'content-type: application/json' \
-  -d '{"metric":"co2","max":1000}'
+  -d '{"deviceId":"esp32-s3-01","metric":"co2","max":1000}'
 ```
 
-`points` luôn có dạng `{ t, count, <metric> }`; với `bucket=hour|day` thì `<metric>` là trung bình và có thêm `<metric>Min` / `<metric>Max`, nên biểu đồ vẽ cùng một key ở mọi mức zoom.
+**Vì sao ghi và đọc ngưỡng lại nằm ở hai path khác nhau:** Cloudflare Access chặn theo path, không theo method. Nếu `GET` và `PUT` chung một path thì khoá ghi sẽ khoá luôn đọc, và biểu đồ public mất đường trần/sàn.
+
+Các route `/api/admin/*` **không có lớp xác thực riêng trong app**. Chúng dựa hoàn toàn vào Access, và điều đó chỉ an toàn vì origin chỉ vào được qua `cloudflared` tunnel — không tồn tại đường nào tới VPS mà không đi qua Cloudflare trước. **Nếu sau này bỏ tunnel và mở port thật ra internet thì phải thêm auth ở đây.**
 
 ## Thông báo Telegram
 
@@ -79,51 +131,129 @@ Vì ESP32 gửi mỗi phút, `POST /api/ingest` tự đóng vai scheduler cho ph
 
 Gửi thất bại (Telegram sập, token sai) thì `notifiedAt` giữ nguyên null nên lần chạy sau tự thử lại.
 
+### Ngắt mạch
+
+Sau **3 lần thất bại liên tiếp**, `sendTelegram` ngừng gọi mạng trong 10 phút rồi thử lại một lần. Lý do: `sendTelegram` nằm ngay trong đường ingest, mà một lần timeout tốn 5 giây — dài hơn timeout HTTP mặc định của ESP32, thiết bị sẽ tưởng thất bại rồi retry trong khi server đã lưu xong.
+
+Chuyện này rất dễ gặp khi dev ở Việt Nam: **`api.telegram.org` bị các ISP trong nước chặn từ 5/2025**, nên `pnpm dev` ở nhà sẽ luôn `ETIMEDOUT` dù token đúng. App Telegram trên điện thoại vẫn chạy vì nó dùng đường khác. VPS đặt ở nước ngoài thì không ảnh hưởng.
+
+Trạng thái ngắt mạch xem được trong response của `/api/admin/cron/check`:
+
+```json
+{ "telegram": { "configured": true,
+                "circuit": { "open": true, "consecutiveFailures": 3,
+                             "retryAt": "2026-07-31T08:12:00.000Z" } } }
+```
+
 Chưa gửi tin khi hết vượt ngưỡng và chưa có bản tổng hợp hàng ngày.
 
 ### Job định kỳ
 
-`POST` hoặc `GET /api/cron/check` với header `Authorization: Bearer $CRON_SECRET`. Nhận cả hai method để chỗ nào gọi cũng được.
+`POST` hoặc `GET /api/admin/cron/check` với header `Authorization: Bearer $CRON_SECRET`.
 
 ```bash
 # VPS — crontab -e, mỗi 2 phút.
-# Gọi localhost chứ không qua domain public: không đi qua Cloudflare nên
-# không vướng Access, và không cần TLS.
+# Gọi 127.0.0.1 chứ không qua domain: không đi qua Cloudflare nên không vướng
+# Access, không cần TLS. CRON_SECRET vẫn là lớp bảo vệ ở tầng ứng dụng.
 */2 * * * * curl -fsS -X POST -H "Authorization: Bearer $CRON_SECRET" \
-  http://127.0.0.1:3000/api/cron/check > /dev/null
+  http://127.0.0.1:3000/api/admin/cron/check > /dev/null
 ```
 
-Trên Vercel thì khai báo trong `vercel.json` (Vercel Cron tự gửi GET kèm header `Authorization: Bearer $CRON_SECRET`); trên Cloudflare Workers thì dùng `scheduled` handler gọi `fetch`.
+Route nằm dưới `/api/admin/*` nên với người gọi từ ngoài, Access chặn trước khi tới được bước kiểm `CRON_SECRET`. Cron gọi localhost thì không bị ảnh hưởng.
 
-**Lưu ý về nơi deploy:** SQLite qua `better-sqlite3` cần ổ đĩa ghi được và chạy native module, nên chỉ sống được trên VPS hoặc Render (có persistent disk). Vercel có filesystem chỉ đọc và Cloudflare Workers không chạy native module — muốn dùng hai chỗ đó thì phải đổi datasource sang Postgres hoặc Turso trước.
+## Triển khai: VPS + cloudflared tunnel + Access
 
-## Đưa lên VPS sau Cloudflare Access
+App nghe ở `127.0.0.1:3000`, không mở port nào ra internet. `cloudflared` mở một kết nối đi ra tới Cloudflare, và đó là đường duy nhất vào.
 
-Access chặn theo hostname: request không có JWT hợp lệ bị chuyển sang trang đăng nhập. Với dashboard thì đúng ý, nhưng nó cũng chặn luôn **hai bên gọi không phải trình duyệt**:
+> `cloudflared` **không tự đóng cửa IP**. Nếu app vẫn `listen 0.0.0.0:3000` và firewall vẫn cho vào thì gõ thẳng `ip:3000` vẫn vào được, tunnel chạy song song chẳng liên quan. Phải bind vào `127.0.0.1` hoặc chặn 3000 bằng ufw.
 
-| Bên gọi | Cách xử lý |
-|---|---|
-| Dashboard (trình duyệt) | Policy `Allow` theo email của bạn — mặc định |
-| ESP32 → `POST /api/ingest` | Policy riêng cho đúng path này: `Bypass` (dựa vào `x-api-key` sẵn có) hoặc `Service Auth` + service token |
-| Cron | Gọi `http://127.0.0.1:3000` ngay trên VPS, không qua Cloudflare |
+### Cấu hình Access
 
-Nếu chọn `Service Auth` thì ESP32 gửi thêm hai header `CF-Access-Client-Id` và `CF-Access-Client-Secret`. Lưu ý action phải là `Service Auth`, không phải `Allow` — `Allow` vẫn đòi đăng nhập IdP.
+Chỉ cần **một** application, phủ đúng phần admin:
 
-`Bypass` đơn giản hơn và không phải nhúng thêm secret vào firmware; lúc đó `x-api-key` là lớp bảo vệ duy nhất của `/api/ingest`, nên nhớ đặt policy đúng path đó, đừng để lọt cả tiền tố `/api/`.
+| Application | Path | Policy |
+|---|---|---|
+| Admin | `env.domain.com/admin` và `env.domain.com/api/admin/*` | `Allow` — email của bạn |
+| Ingest | `env.domain.com/api/ingest` | `Bypass` |
 
-### Bịt đường đi tắt
+Phần còn lại của hostname không khai báo application nào → tự động public.
 
-Access chỉ bảo vệ traffic **đi qua** Cloudflare. Nếu IP của VPS còn nhận kết nối trực tiếp thì bỏ qua Access là xong. Hai cách bịt:
-
-- **`cloudflared` tunnel** — không mở port nào ra ngoài, mọi thứ buộc phải qua Cloudflare. Gọn nhất.
-- Hoặc bind app vào `127.0.0.1`, reverse proxy phía trước, firewall chỉ cho dải IP Cloudflare vào 443.
+`Bypass` cho ingest nghĩa là ESP32 không cần credential Cloudflare nào, cứ gọi kèm `x-api-key` như thường. Nếu muốn hai lớp thì đổi thành `Service Auth` + service token, ESP32 gửi thêm `CF-Access-Client-Id` và `CF-Access-Client-Secret` — hai chuỗi tĩnh tạo một lần, không phải OAuth token cần refresh. Lưu ý action phải là `Service Auth`, `Allow` sẽ vẫn đòi đăng nhập IdP.
 
 ### Vài điểm dễ sụp
 
-- ESP32 phải nói được **HTTPS** khi gọi qua domain. Cloudflare không cho HTTP đi tiếp.
-- Access trả **302 kèm HTML** khi chưa xác thực, không phải lỗi 4xx. Firmware không kiểm status code sẽ tưởng gửi thành công. Log status của mọi lần POST.
-- Đặt **rate limit** của Cloudflare cho path đã `Bypass` (ví dụ 10 req/phút mỗi IP) vì nó là cửa duy nhất còn mở.
-- `PUT`/`DELETE /api/devices/:id/thresholds` hiện **không có auth riêng** — chúng dựa hoàn toàn vào Access. Đây là chỗ Access chịu tải thật, nếu policy cấu hình sai thì ngưỡng cảnh báo bị sửa được từ ngoài.
+- ESP32 phải nói được **HTTPS** — Cloudflare không cho HTTP đi tiếp. Nếu kiểm chứng chỉ tử tế thì đồng hồ phải đúng, tức cần NTP (mà bạn cũng đang cần NTP cho `recordedAt`).
+- Access trả **302 kèm HTML** khi chưa xác thực, không phải lỗi 4xx. Firmware kiểu `if (httpCode > 0) success` sẽ báo thành công trong khi chẳng có gì được lưu. Log status của mọi lần POST.
+- Đặt **rate limit** của Cloudflare cho `/api/ingest` (khoảng 10 req/phút mỗi IP) — nó là cửa duy nhất còn mở ra internet. Cân nhắc thêm một rule rộng hơn cho `/api/*` vì các route đọc giờ đã public.
+- Dashboard public làm lộ **tên và vị trí thiết bị** qua `GET /api/devices`. Đặt tên chung chung nếu thấy phiền.
+- Ngưỡng là public nên người xem suy ra được lúc nào vượt, dù lịch sử cảnh báo đã giấu.
+
+### Nếu bỏ tunnel
+
+SQLite qua `better-sqlite3` cần ổ đĩa ghi được và chạy được native module, nên chỉ sống trên VPS hoặc Render có persistent disk — Vercel filesystem chỉ đọc, Cloudflare Workers không chạy native module. Đổi sang hai chỗ đó thì phải chuyển datasource sang Postgres hoặc Turso trước, **và phải thêm auth cho `/api/admin/*`** vì lúc đó origin không còn được tunnel che nữa.
+
+## Docker
+
+```bash
+# .env cần có: CRON_SECRET, TUNNEL_TOKEN, TELEGRAM_*, TZ
+docker compose up -d --build
+docker compose logs -f app
+```
+
+Ba service:
+
+| Service | Việc |
+|---|---|
+| `app` | Next.js. Entrypoint chạy `prisma migrate deploy` rồi mới mở cổng |
+| `cloudflared` | Tunnel. Public hostname trong Zero Trust dashboard trỏ vào `http://app:3000` |
+| `cron` | Vòng lặp `sleep 120` gọi `/api/admin/cron/check` qua mạng nội bộ |
+
+**`app` không khai báo `ports`.** Đây chính là thay cho việc bind `127.0.0.1` — Docker không mở cổng nào ra host, nên không có cách nào gọi `ip:3000` từ ngoài. `cloudflared` là đường duy nhất vào. Muốn gỡ lỗi trực tiếp trên VPS thì bỏ comment hai dòng `ports` trong compose.
+
+SQLite nằm trên named volume `db` tại `/data/dev.db`, **không nằm trong image** — rebuild image không mất dữ liệu. Sao lưu:
+
+```bash
+docker compose exec app sh -c 'cat /data/dev.db' > backup-$(date +%F).db
+```
+
+### Vài chỗ đã tính trước
+
+- `node_modules` **cài lại trong container**, không copy từ máy dev: `better_sqlite3.node` build trên macOS sẽ báo `invalid ELF header` khi chạy trong Linux. `.dockerignore` chặn cả `node_modules` và `generated` để chắc chắn.
+- `allowBuilds` trong `pnpm-workspace.yaml` là thứ cho phép `better-sqlite3` compile và `@prisma/engines` tải schema engine bản Linux. Xoá là image build xong nhưng chạy sẽ chết.
+- `migrate deploy` chứ không phải `migrate dev`: nó chỉ áp migration chưa ghi nhận, khởi lại container bao nhiêu lần cũng an toàn, và không bao giờ tự reset dữ liệu.
+- Healthcheck đánh vào `/api/health` — endpoint này `count()` thật trong DB, không chỉ kiểm tra cổng đã mở. `cloudflared` và `cron` chờ `service_healthy` mới khởi động.
+- Nếu gặp lỗi quyền ghi `/data` lần đầu: `docker compose run --rm -u root app chown -R node:node /data`.
+
+## Xoá thiết bị
+
+Trang `/admin/devices/[id]` có khu vực nguy hiểm ở cuối, cần gõ đúng hai ô: chữ `DELETE` và tên thiết bị. **Cả hai được kiểm ở server**, không phải chỉ vô hiệu hoá nút bên client.
+
+Xoá thiết bị là xoá luôn số liệu, ngưỡng và cảnh báo của nó. Đây là chủ đích: `Device.id` do người dùng tự đặt, nên nếu giữ lại số liệu mồ côi thì ngày nào tạo lại device trùng id, đống số liệu cũ sẽ tự dính vào board mới mà không ai biết. Muốn giữ thì sao lưu file DB trước.
+
+Route xoá tường minh từng bảng trong một transaction thay vì dựa vào `ON DELETE CASCADE`: **SQLite mặc định tắt kiểm tra khoá ngoại** và adapter better-sqlite3 của Prisma không set `PRAGMA foreign_keys`. Nếu nó đang tắt thật thì cascade im lặng không chạy — đúng cái kết cục mà màn hình xác nhận vừa hứa là sẽ dọn sạch. Endpoint xoá ngưỡng cũng vậy.
+
+## Xoá dữ liệu test
+
+```bash
+node scripts/reset-data.mjs --readings            # xoá Reading + Alert, giữ Device + ngưỡng
+node scripts/reset-data.mjs --device esp32-s3-01  # chỉ số liệu của một thiết bị
+node scripts/reset-data.mjs --all                 # xoá sạch, kể cả Device và API key
+```
+
+Chạy trần không sẽ không xoá gì — bắt buộc có flag. Trong Docker thì `docker compose exec app node scripts/reset-data.mjs --readings`.
+
+Script cũng đặt lại `lastSeenAt` và `offlineNotifiedAt`: không làm vậy thì dashboard hiện "Đang kết nối" kèm một bảng trống, và lần mất kết nối sắp tới sẽ không được báo vì hệ thống tưởng đã báo rồi. Cuối cùng nó `VACUUM` để file co lại thật (SQLite không tự trả phần đĩa đã cấp).
+
+## Không commit `dev.db`
+
+`.gitignore` đã chặn `*.db` và các file `-wal`/`-shm`. Nếu file đã bị track từ trước thì `.gitignore` vô tác dụng, phải gỡ khỏi index:
+
+```bash
+git rm --cached dev.db
+git commit -m "chore: bỏ theo dõi dev.db"
+```
+
+Schema là `prisma/migrations` — đó mới là thứ cần trong git. Dữ liệu thì mỗi môi trường tự giữ riêng.
 
 ## Kiểm thử
 

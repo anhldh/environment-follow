@@ -12,6 +12,7 @@
  */
 import { DatabaseSync } from "node:sqlite";
 import { createHash, randomBytes } from "node:crypto";
+import { loadEnv } from "./env.mjs";
 
 const [deviceId, name, location] = process.argv.slice(2);
 
@@ -20,7 +21,7 @@ if (!deviceId || !name) {
   process.exit(1);
 }
 
-process.loadEnvFile(".env");
+loadEnv();
 const url = process.env.DATABASE_URL;
 if (!url?.startsWith("file:")) {
   console.error("DATABASE_URL phai co dang file:... (SQLite)");

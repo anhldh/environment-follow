@@ -29,7 +29,10 @@ export async function POST(request: Request) {
 
   const parsed = parseIngestPayload(body);
   if (!parsed.ok) {
-    return NextResponse.json({ error: "Du lieu khong hop le", details: parsed.errors }, { status: 422 });
+    return NextResponse.json(
+      { error: "Không có giá trị nào dùng được", details: parsed.errors },
+      { status: 422 },
+    );
   }
 
   const { recordedAt, rssi, ...values } = parsed.data;
@@ -57,8 +60,20 @@ export async function POST(request: Request) {
   // nen Telegram sap cung khong lam hong phan ghi so lieu o tren.
   const notified = await notifyDueAlerts();
 
+  if (parsed.rejected.length > 0) {
+    console.warn(`[ingest] ${device.id} bo qua: ${parsed.rejected.join("; ")}`);
+  }
+
   return NextResponse.json(
-    { id: reading.id, recordedAt: reading.recordedAt, alerts, notified },
+    {
+      id: reading.id,
+      recordedAt: reading.recordedAt,
+      // Field bi bo vi khong kha di. Firmware nen log cai nay -- day la dau
+      // hieu cam bien dang loi, du server van tra 201.
+      rejected: parsed.rejected,
+      alerts,
+      notified,
+    },
     { status: 201 },
   );
 }
