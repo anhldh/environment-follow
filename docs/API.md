@@ -210,11 +210,53 @@ Ba service:
 
 **`app` không khai báo `ports`.** Đây chính là thay cho việc bind `127.0.0.1` — Docker không mở cổng nào ra host, nên không có cách nào gọi `ip:3000` từ ngoài. `cloudflared` là đường duy nhất vào. Muốn gỡ lỗi trực tiếp trên VPS thì bỏ comment hai dòng `ports` trong compose.
 
-SQLite nằm trên named volume `db` tại `/data/dev.db`, **không nằm trong image** — rebuild image không mất dữ liệu. Sao lưu:
+SQLite nằm trên named volume `db` tại `/data/dev.db`, **không nằm trong image** — rebuild image không mất dữ liệu.
+
+## Xem và sao lưu dữ liệu
+
+SQLite là một file chứ không phải server, nên không có host/port để cắm DataGrip vào như Postgres. Ba cách:
+
+### Chạy SQL ngay trong container
 
 ```bash
-docker compose exec app sh -c 'cat /data/dev.db' > backup-$(date +%F).db
+docker compose exec app node scripts/sql.mjs "SELECT id, name, lastSeenAt FROM Device"
+docker compose exec app node scripts/sql.mjs "SELECT count(*) AS n FROM Reading"
+docker compose exec app node scripts/sql.mjs "SELECT name FROM sqlite_master WHERE type='table'"
 ```
+
+Mặc định mở **chỉ đọc** — gõ nhầm `DELETE` thiếu `WHERE` thì SQLite chặn. Muốn ghi phải nói rõ:
+
+```bash
+docker compose exec app node scripts/sql.mjs --write "UPDATE Device SET name = '...' WHERE id = '...'"
+```
+
+### Tải một bản chụp về máy rồi mở bằng DataGrip / TablePlus / DBeaver
+
+```bash
+docker compose exec app node scripts/backup.mjs /data/snapshot.db
+docker compose cp app:/data/snapshot.db ./local.db
+```
+
+Rồi mở `local.db` bằng driver SQLite. Đây là bản chụp rời — sửa trong đó không ảnh hưởng tới production, nên dùng để xem và thử truy vấn thì rất thoải mái.
+
+### Prisma Studio (chỉ tiện khi chạy ở máy)
+
+```bash
+pnpm prisma studio
+```
+
+Giao diện web hiểu sẵn schema, sửa dữ liệu trực tiếp được. Trên VPS thì phải mở cổng nên không dùng — mà mở cổng là phá đúng tính chất "chỉ vào được qua tunnel".
+
+### Sao lưu
+
+```bash
+docker compose exec app node scripts/backup.mjs /data/backup.db
+docker compose cp app:/data/backup.db ./backup-$(date +%F).db
+```
+
+**Đừng dùng `cp` hay `cat` để sao lưu.** SQLite có thể đang ghi dở ngay lúc đó và bản copy thô sẽ hỏng. `backup.mjs` dùng `VACUUM INTO` — tạo bản sao nhất quán ngay khi DB đang được ghi, tiện thể dọn phần đĩa thừa.
+
+Tự động hoá thì thêm một dòng cron trên VPS.
 
 ### Vài chỗ đã tính trước
 
