@@ -9,18 +9,22 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { PageHeader } from "@/components/layout/page-header";
 import { ThresholdForm } from "@/components/thresholds/threshold-form";
+import { AutomationForm } from "@/components/automations/automation-form";
 import { AlertTable } from "@/components/alerts/alert-table";
 import { RotateKeyCard } from "@/components/admin/rotate-key-card";
 import { DeleteDeviceCard } from "@/components/admin/delete-device-card";
 import { usePolling } from "@/hooks/use-polling";
 import type {
   AlertsResponse,
+  AutomationDto,
+  AutomationsResponse,
   DeviceSummaryResponse,
   ThresholdDto,
   ThresholdsResponse,
 } from "@/lib/api-types";
 
 const NO_THRESHOLDS: ThresholdDto[] = [];
+const NO_AUTOMATIONS: AutomationDto[] = [];
 
 export function AdminDeviceSettings({ deviceId }: { deviceId: string }) {
   const encoded = encodeURIComponent(deviceId);
@@ -33,6 +37,12 @@ export function AdminDeviceSettings({ deviceId }: { deviceId: string }) {
   );
   const alerts = usePolling<AlertsResponse>(
     `/api/admin/alerts?deviceId=${encoded}&status=all&limit=50`,
+    30_000,
+  );
+  // Poll: trang thai bat/tat doi theo so lieu ESP32 gui ve chu khong doi nguoi
+  // dung bam gi, nen khong poll thi the "dang bat" se dung yen mai.
+  const automations = usePolling<AutomationsResponse>(
+    `/api/admin/automations?deviceId=${encoded}`,
     30_000,
   );
 
@@ -86,6 +96,12 @@ export function AdminDeviceSettings({ deviceId }: { deviceId: string }) {
           thresholds.refresh();
           alerts.refresh();
         }}
+      />
+
+      <AutomationForm
+        deviceId={deviceId}
+        automations={automations.data?.automations ?? NO_AUTOMATIONS}
+        onSaved={() => automations.refresh()}
       />
 
       <AlertTable alerts={alerts.data?.alerts ?? []} title="Lịch sử cảnh báo" />

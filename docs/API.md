@@ -88,6 +88,8 @@ Trang `/` và `/devices/[id]` thuộc nhóm này.
 |---|---|
 | `PUT \| DELETE /api/admin/thresholds` | Đặt / gỡ ngưỡng, `deviceId` nằm trong body |
 | `GET /api/admin/alerts?deviceId=&status=open\|all&limit=` | Lịch sử cảnh báo |
+| `GET \| POST \| PUT \| DELETE /api/admin/automations` | Hành động thông minh (bật/tắt công tắc Tuya theo ngưỡng) |
+| `GET \| POST /api/admin/tuya` | Danh sách mã công tắc của một thiết bị Tuya, và nút bấm thử |
 | `POST /api/admin/devices` | Tạo thiết bị, trả `apiKey` một lần duy nhất |
 | `POST /api/admin/devices/:id/key` | Xoay API key |
 | `GET /api/admin/devices/:id` | Thiết bị + số bản ghi hiện có |
@@ -105,6 +107,71 @@ curl -X PUT localhost:3000/api/admin/thresholds \
 **Vì sao ghi và đọc ngưỡng lại nằm ở hai path khác nhau:** Cloudflare Access chặn theo path, không theo method. Nếu `GET` và `PUT` chung một path thì khoá ghi sẽ khoá luôn đọc, và biểu đồ public mất đường trần/sàn.
 
 Các route `/api/admin/*` **không có lớp xác thực riêng trong app**. Chúng dựa hoàn toàn vào Access, và điều đó chỉ an toàn vì origin chỉ vào được qua `cloudflared` tunnel — không tồn tại đường nào tới VPS mà không đi qua Cloudflare trước. **Nếu sau này bỏ tunnel và mở port thật ra internet thì phải thêm auth ở đây.**
+
+## Hành động thông minh (điều khiển thiết bị Tuya)
+
+Tự bật / tắt một công tắc Tuya theo số liệu cảm biến. Ví dụ: CO2 vượt 1200 ppm liên tục 5 phút thì bật quạt thông gió, xuống dưới 900 ppm liên tục 5 phút thì tắt.
+
+Cấu hình ở `/admin/devices/[id]`, mục **Hành động thông minh**. Không có endpoint public nào — ngưỡng điều khiển và mã công tắc chỉ admin thấy.
+
+### Cấu hình
+
+```bash
+# .env
+TUYA_ACCESS_ID=...          # iot.tuya.com -> Cloud -> Development -> project -> Overview
+TUYA_ACCESS_SECRET=...
+TUYA_REGION=sg              # cn | us | ueaz | eu | weaz | in | sg
+```
+
+Bỏ trống thì app chạy bình thường, chỉ không điều khiển được. **Device ID của công tắc không nằm trong `.env`** — nó ở trong DB (bảng `Automation`), nhập qua giao diện, nên thêm thiết bị thứ hai không phải sửa `.env` và redeploy.
+
+Vùng phải đúng data center mà tài khoản app Tuya đăng ký, không phải nơi bạn đang ngồi. Sai vùng thì Tuya trả `1106 permission deny` chứ không nói là sai vùng.
+
+### Máy trạng thái
+
+| Vùng | Điều kiện | Hành động |
+|---|---|---|
+| trên `onAbove` | duy trì liên tục ≥ `sustainMs` | bật |
+| giữa hai mốc | — | **giữ nguyên trạng thái**, xoá bộ đếm |
+| dưới `offBelow` | duy trì liên tục ≥ `sustainMs` | tắt |
+
+Ba điểm dễ mất khi sửa lại, đều nằm ở `src/lib/automation-rules.ts`:
+
+- **Chỉ ra lệnh khi đổi trạng thái.** `Automation.isOn` nhớ trạng thái của lệnh gần nhất gửi thành công. Không có nó thì mỗi bản tin ESP32 (1 phút/lần) là một lần gọi API Tuya — và nếu bạn tắt quạt bằng app Tuya thì phút sau nó tự bật lại.
+- **Hai mốc phải lệch nhau** (`offBelow < onAbove`, server ép). Khoảng giữa là vùng giữ nguyên. Chung một mốc thì số liệu dao quanh mốc đó sẽ làm quạt bật tắt liên tục.
+- **Rơi vào vùng giữa là mất tính liên tục** → bộ đếm bị xoá, lần vượt sau đếm lại từ đầu. Giống cách `Alert` đóng khi hết vượt ngưỡng.
+
+**Ngưỡng này tách hẳn khỏi `Threshold`.** `Threshold` là ngưỡng cảnh báo, được phơi ra API public để vẽ lên biểu đồ, và chỉ có một cặp min/max. Dùng chung sẽ khiến sửa ngưỡng cảnh báo âm thầm đổi hành vi của quạt, và làm lộ ngưỡng điều khiển.
+
+### Chạy ở đâu
+
+Chỉ trong `POST /api/ingest`, **không** trong cron: cron không có số liệu mới, mà điều khiển theo số liệu cũ thì tệ hơn là không điều khiển. Hệ quả: **thiết bị mất kết nối thì công tắc đóng băng ở trạng thái hiện tại** — nếu quạt đang bật, nó bật mãi cho tới khi ESP32 gửi lại. Cảnh báo Telegram "mất kết nối" vẫn báo cho bạn biết.
+
+Response của ingest có thêm khoá `automations`:
+
+```json
+{ "automations": { "acted": [{ "id": 1, "name": "Quạt thông gió", "on": true, "ok": true }] } }
+```
+
+### Khi lệnh thất bại
+
+`isOn` giữ nguyên nên lần ingest sau thử lại ngay, và lý do được ghi vào `Automation.lastError` để giao diện hiện ra — thay vì để bạn nhìn cái quạt đứng im mà không biết vì sao. Xoá về null khi gửi được.
+
+Không có ngắt mạch như `telegram.ts`, có chủ ý: `setSwitch` chỉ được gọi khi **đổi** trạng thái, nên lúc chạy bình thường đường ingest không tốn lần gọi mạng nào. Chỉ khi Tuya sập đúng lúc đang cần đổi trạng thái thì mỗi bản tin mới phải chờ thêm 4 giây (`TIMEOUT_MS`). Nếu về sau thấy ingest chậm thật thì phải thêm ngắt mạch.
+
+### Chọn mã công tắc
+
+Nút **Lấy công tắc** gọi `GET /api/admin/tuya?tuyaDeviceId=...` → `/v1.0/iot-03/devices/{id}/functions`, lọc lấy các lệnh kiểu `Boolean` rồi đổ vào dropdown. Gọi không được (chưa cấu hình khoá, sai vùng, sai Device ID) thì ô đó tự quay về dạng gõ tay.
+
+Nút **Thử bật / Thử tắt** gửi lệnh ngay. Đây là thứ duy nhất chứng minh được ba thứ cùng đúng một lúc: khoá API, vùng, và mã công tắc. Gõ nhầm `switch_1` trong khi thiết bị dùng `switch` thì Tuya vẫn trả `success: true`, quạt không nhúc nhích, và không có gì để lần ra.
+
+### Kiểm thử
+
+```bash
+node scripts/test-automation.mjs
+```
+
+14 case cho máy trạng thái — không cần dev server, DB hay tài khoản Tuya. Script import thẳng `src/lib/automation-rules.ts` (Node ≥ 22.6 tự bóc kiểu khỏi `.ts`) nên không có bản chép nào để lệch.
 
 ## Thông báo Telegram
 

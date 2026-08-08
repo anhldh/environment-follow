@@ -1,6 +1,6 @@
 # Theo dõi môi trường
 
-Dashboard theo dõi CO2, nhiệt độ và độ ẩm từ mạch ESP32-S3, kèm cảnh báo Telegram khi vượt ngưỡng hoặc khi thiết bị mất kết nối.
+Dashboard theo dõi CO2, nhiệt độ và độ ẩm từ mạch ESP32-S3, kèm cảnh báo Telegram khi vượt ngưỡng hoặc khi thiết bị mất kết nối, và tự bật/tắt công tắc Tuya theo số liệu.
 
 Số liệu công khai, phần cấu hình nằm sau Cloudflare Access.
 
@@ -9,7 +9,8 @@ Số liệu công khai, phần cấu hình nằm sau Cloudflare Access.
 ```
 ESP32-S3  ──HTTPS──►  Cloudflare  ──tunnel──►  ┌─ app (Next.js) ──► SQLite (volume)
  SHT31 + SCD30         Access                  │      │
- 1 bản tin/phút                                │      └──► Telegram
+ 1 bản tin/phút                                │      ├──► Telegram
+                                               │      └──► Tuya Cloud ──► công tắc
                                                ├─ cloudflared
  Trình duyệt  ────────►                        └─ cron (mỗi 2 phút)
 ```
@@ -46,7 +47,8 @@ Mở http://localhost:3000. Cấu hình ngưỡng ở http://localhost:3000/admi
 Kiểm tra toàn bộ API:
 
 ```bash
-node scripts/smoke-test.mjs
+node scripts/smoke-test.mjs        # cần dev server đang chạy
+node scripts/test-automation.mjs   # máy trạng thái bật/tắt, không cần gì cả
 ```
 
 ## Triển khai
@@ -92,6 +94,9 @@ src/lib/
   alerts.ts                   máy trạng thái đóng/mở đợt cảnh báo
   notify.ts                   quyết định khi nào gửi, soạn nội dung
   telegram.ts                 gửi tin, có ngắt mạch
+  automation-rules.ts         luật bật/tắt, hàm thuần, không import gì
+  automation.ts               áp luật lên DB rồi gọi Tuya
+  tuya.ts                     ký request Tuya Cloud, không bao giờ throw
   readings.ts                 truy vấn + gộp nhóm theo thời gian
   breach.ts                   đối chiếu giá trị hiện tại với ngưỡng
 ```
