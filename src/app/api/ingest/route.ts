@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { authenticateDevice } from "@/lib/api-key";
 import { parseIngestPayload } from "@/lib/validation";
 import { evaluateThresholds } from "@/lib/alerts";
+import { evaluateAutomations } from "@/lib/automation";
 import { notifyDueAlerts } from "@/lib/notify";
 import { METRICS } from "@/lib/metrics";
 
@@ -55,6 +56,12 @@ export async function POST(request: Request) {
 
   const alerts = await evaluateThresholds(device.id, values, recordedAt);
 
+  // Hanh dong thong minh chi chay o day, khong chay trong cron: cron khong co
+  // so lieu moi, ma dieu khien theo so lieu cu thi te hon la khong dieu khien.
+  // He qua: thiet bi mat ket noi thi cong tac dong bang o trang thai hien tai
+  // (canh bao Telegram "mat ket noi" van bao cho ban biet).
+  const automations = await evaluateAutomations(device.id, values, recordedAt);
+
   // ESP32 gui moi phut nen buoc nay dong luon vai scheduler cho canh bao nguong:
   // khong can cron van gui duoc tin. sendTelegram khong throw va co timeout rieng,
   // nen Telegram sap cung khong lam hong phan ghi so lieu o tren.
@@ -73,6 +80,7 @@ export async function POST(request: Request) {
       rejected: parsed.rejected,
       alerts,
       notified,
+      automations,
     },
     { status: 201 },
   );

@@ -22,9 +22,10 @@ model Device {
   createdAt  DateTime  @default(now())
   updatedAt  DateTime  @updatedAt
 
-  readings   Reading[]
-  thresholds Threshold[]
-  alerts     Alert[]
+  readings    Reading[]
+  thresholds  Threshold[]
+  alerts      Alert[]
+  automations Automation[]
 }
 
 /// Mot lan doc cua ca board: cam bien CO2 (co2/co2Temp/co2Humidity)
@@ -93,4 +94,57 @@ model Alert {
   @@index([deviceId, startedAt])
   // Tim nhanh alert dang mo cua 1 metric
   @@index([deviceId, metric, resolvedAt])
+}
+
+/// Mot "hanh dong thong minh": theo doi mot metric cua mot board ESP32 va
+/// bat / tat mot cong tac Tuya theo nguong.
+///
+/// Nguong o day KHONG dung chung voi Threshold. Threshold la nguong canh bao,
+/// duoc phoi ra API public de ve len bieu do, va chi co mot cap min/max. Con
+/// dieu khien can hai moc lech nhau (onAbove > offBelow) de tao khoang tre --
+/// khong co no thi quat bat/tat lien tuc moi khi so lieu dao quanh mot moc.
+/// Dung chung con nghia la sua nguong canh bao se am tham doi hanh vi cua quat.
+model Automation {
+  id       Int    @id @default(autoincrement())
+  deviceId String
+  /// Metric dung de quyet dinh, cung tap voi Threshold.metric.
+  metric   String
+  /// Ten nguoi dung dat, chi de hien thi. Vd "Quat thong gio".
+  name     String
+
+  /// Thiet bi tren Tuya Cloud (khac hoan toan voi Device -- Device la board
+  /// cam bien tu gui so lieu ve, day la cong tac ta goi API ra ngoai de dieu khien).
+  tuyaDeviceId String
+  /// Ma lenh bat/tat cua thiet bi Tuya, vd "switch_1", "switch".
+  switchCode   String @default("switch_1")
+
+  /// Vuot len tren moc nay lien tuc >= sustainMs -> BAT.
+  onAbove   Float
+  /// Xuong duoi moc nay lien tuc >= sustainMs -> TAT.
+  /// Bat buoc offBelow < onAbove; khoang giua hai moc la vung giu nguyen trang thai.
+  offBelow  Float
+  /// Phai duy tri bao lau moi ra lenh. Mac dinh 5 phut, giong NOTIFY_AFTER_MS.
+  sustainMs Int     @default(300000)
+  enabled   Boolean @default(true)
+
+  /// Trang thai cua lenh gui thanh cong gan nhat. null = chua tung gui lenh nao.
+  /// Nho cot nay ma moi ban tin cua ESP32 (1 phut/lan) khong bien thanh mot lenh
+  /// Tuya: chi khi trang thai mong muon khac trang thai nay moi goi API.
+  isOn          Boolean?
+  lastCommandAt DateTime?
+  /// Loi cua lan gui gan nhat, xoa ve null khi gui duoc. De UI noi duoc vi sao
+  /// quat khong nhuc nhich thay vi de nguoi dung tu doan.
+  lastError     String?
+
+  /// Moc bat dau thoa man lien tuc dieu kien bat / tat. Roi vao vung giua hai
+  /// moc thi ca hai duoc xoa -- dut quang tinh la khong con lien tuc.
+  pendingOnSince  DateTime?
+  pendingOffSince DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  device Device @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+
+  @@index([deviceId])
 }

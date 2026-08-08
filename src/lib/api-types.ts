@@ -47,6 +47,27 @@ export type ThresholdDto = {
   updatedAt: string;
 };
 
+export type AutomationDto = {
+  id: number;
+  deviceId: string;
+  metric: Metric;
+  name: string;
+  tuyaDeviceId: string;
+  switchCode: string;
+  onAbove: number;
+  offBelow: number;
+  sustainMs: number;
+  enabled: boolean;
+  /** Trang thai cua lenh gui thanh cong gan nhat. null = chua tung gui. */
+  isOn: boolean | null;
+  lastCommandAt: string | null;
+  lastError: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type TuyaSwitchDto = { code: string; name: string; type: string; values: string };
+
 export type PointDto = { t: string; count: number } & {
   [K in Metric | `${Metric}Min` | `${Metric}Max`]?: number;
 };
@@ -93,3 +114,5 @@ export type ReadingsResponse = {
 
 export type AlertsResponse = { alerts: AlertDto[] };
 export type ThresholdsResponse = { thresholds: ThresholdDto[] };
+export type AutomationsResponse = { automations: AutomationDto[] };
+export type TuyaSwitchesResponse = { category: string; switches: TuyaSwitchDto[] };
