@@ -262,10 +262,20 @@ SQLite qua `better-sqlite3` cần ổ đĩa ghi được và chạy được nat
 ## Docker
 
 ```bash
-# .env cần có: CRON_SECRET, TUNNEL_TOKEN, TELEGRAM_*, TZ
+# .env cần có: CRON_SECRET, TUNNEL_TOKEN, TELEGRAM_*, TUYA_*, TZ
 docker compose up -d --build
 docker compose logs -f app
 ```
+
+Service `app` dùng `env_file: .env` nên **thêm biến mới chỉ cần sửa `.env`**, không phải khai báo lại trong compose. Ba ngoại lệ vẫn nằm ở khối `environment` vì `environment` thắng `env_file` và cả ba đều cần thắng:
+
+| Biến | Vì sao không để `env_file` lo |
+|---|---|
+| `DATABASE_URL` | `.env` trỏ `./dev.db` cho script chạy ngoài container. Trong container mà không ghi đè thành `/data/dev.db` thì DB rơi vào lớp ghi của image và bay sạch mỗi lần rebuild |
+| `TZ` | Cần default `Asia/Ho_Chi_Minh`. VPS thường chạy UTC, thiếu là tin Telegram lệch 7 tiếng |
+| `CRON_SECRET` | `:?` làm `docker compose up` dừng ngay với thông báo rõ ràng. Chỉ dựa vào `env_file` thì app vẫn khởi động, chỉ là route cron âm thầm trả 500 |
+
+Đánh đổi: `cloudflared` mới là service cần `TUNNEL_TOKEN`, giờ `app` cũng nhìn thấy. Cùng một host, cùng một người quản trị nên chấp nhận được.
 
 Ba service:
 

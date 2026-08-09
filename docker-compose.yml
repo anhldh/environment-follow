@@ -2,12 +2,25 @@ services:
   app:
     build: .
     restart: unless-stopped
+    # Nap ca .env vao container. Them bien moi (TELEGRAM_*, TUYA_*, ...) thi chi
+    # sua .env, khong phai khai bao lai o day nua.
+    #
+    # Doi lai: cloudflared moi la thang can TUNNEL_TOKEN, gio app cung nhin thay.
+    # Cung mot host, cung mot nguoi quan tri nen chap nhan duoc.
+    env_file: .env
     environment:
-      # Ghi de gia tri trong .env: trong container, DB nam tren volume.
+      # Ba bien duoi VAN phai o day. `environment` thang `env_file`, va ca ba
+      # deu can thang gia tri trong .env.
+      #
+      # DATABASE_URL trong .env tro toi ./dev.db -- dung cho cac script chay
+      # ngoai container. Trong container thi DB bat buoc nam tren volume /data,
+      # khong thi no roi vao lop ghi cua image va bay sach moi lan rebuild.
       DATABASE_URL: file:/data/dev.db
+      # Giu default: VPS thuong chay UTC, khong dat thi tin Telegram lech 7 tieng.
       TZ: ${TZ:-Asia/Ho_Chi_Minh}
-      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
-      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+      # Giu `:?` de `docker compose up` dung ngay voi thong bao ro rang khi thieu.
+      # Chi dua vao env_file thi app van khoi dong binh thuong, chi la route cron
+      # am tham tra 500 -- kieu hong ma phai vai ngay sau moi phat hien.
       CRON_SECRET: ${CRON_SECRET:?can dat CRON_SECRET trong .env}
     volumes:
       - db:/data
