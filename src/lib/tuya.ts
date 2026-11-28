@@ -1,27 +1,17 @@
 import { createHash, createHmac, randomUUID } from "node:crypto";
 
 /**
- * Client toi thieu cho Tuya Cloud OpenAPI: chi du de doc danh sach lenh cua mot
- * thiet bi va bat / tat mot cong tac.
+ * Client toi thieu cho Tuya Cloud OpenAPI: chi con doc danh sach lenh cua mot
+ * thiet bi, cho dropdown o trang admin. Bat / tat da chuyen sang tuya-local.ts,
+ * di thang qua LAN.
  *
  * Viet tay thay vi dung @tuya/tuya-connector-nodejs: phan kho duy nhat la thuat
  * toan ky, va no gon hon ca doan code cau hinh SDK.
  *
- * Giao keo giong het telegram.ts va vi cung mot ly do: cac ham o day duoc goi
- * ngay trong duong ingest, nen chung KHONG BAO GIO throw. Loi tra ve duoi dang
- * { ok: false, error } de ben goi tu quyet dinh, con ESP32 van nhan 201 va so
- * lieu van duoc luu du Tuya co sap hay khong.
+ * Cac ham o day KHONG BAO GIO throw. Loi tra ve duoi dang { ok: false, error }
+ * de ben goi tu quyet dinh.
  */
 
-/**
- * 4 giay, ngan hon timeout HTTP mac dinh cua ESP32.
- *
- * Khong co ngat mach nhu telegram.ts, va co chu y: setSwitch chi duoc goi khi
- * trang thai DOI, nen luc chay binh thuong duong ingest khong ton mot lan goi
- * mang nao. Chi khi Tuya sap dung luc dang can doi trang thai thi moi ban tin
- * moi phai cho them 4 giay -- chap nhan duoc, va no tu het khi Tuya song lai.
- * Neu sau nay thay ingest cham that thi buoc phai them ngat mach.
- */
 const TIMEOUT_MS = 4_000;
 
 /** Ma vung tren Tuya Developer Platform -> endpoint. */
@@ -208,14 +198,5 @@ export async function listFunctions(tuyaDeviceId: string) {
   return authed<{ category: string; functions: TuyaFunction[] }>(
     "GET",
     `/v1.0/iot-03/devices/${encodeURIComponent(tuyaDeviceId)}/functions`,
-  );
-}
-
-/** Bat / tat mot cong tac. */
-export async function setSwitch(tuyaDeviceId: string, code: string, on: boolean) {
-  return authed<boolean>(
-    "POST",
-    `/v1.0/iot-03/devices/${encodeURIComponent(tuyaDeviceId)}/commands`,
-    { commands: [{ code, value: on }] },
   );
 }

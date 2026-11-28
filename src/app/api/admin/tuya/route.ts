@@ -1,19 +1,20 @@
 import { NextResponse } from "next/server";
-import { isTuyaConfigured, listFunctions, setSwitch, tuyaConfigError } from "@/lib/tuya";
+import { isTuyaConfigured, listFunctions, tuyaConfigError } from "@/lib/tuya";
+import { setSwitch, tuyaLocalConfigError } from "@/lib/tuya-local";
 
 export const dynamic = "force-dynamic";
 
 /**
- * Cau noi toi Tuya Cloud — ADMIN, sau Cloudflare Access.
+ * Cau noi toi o cam Tuya — ADMIN, sau Cloudflare Access.
  *
  * Chi phuc vu man hinh cau hinh, khong nam trong duong ingest:
  *
- * GET  ?tuyaDeviceId=      danh sach ma lenh cua thiet bi, de UI hien dropdown
- * POST { tuyaDeviceId, switchCode, on }   bam thu bat/tat
+ * GET  ?tuyaDeviceId=      hoi Tuya CLOUD danh sach ma lenh, de UI hien dropdown
+ * POST { switchCode, on }  bam thu bat/tat, qua LAN -- dung duong ma automation dung
  *
- * Nut bam thu la thu duy nhat chung minh duoc ba thu cung dung mot luc: khoa
- * API, dung vung, va dung ma cong tac. Thieu no thi khi quat khong chay ban
- * khong biet sai o dau trong ba cai.
+ * Nut bam thu la thu duy nhat chung minh duoc ba thu cung dung mot luc: IP,
+ * local_key, va ma cong tac. Thieu no thi khi quat khong chay ban khong biet
+ * sai o dau trong ba cai.
  */
 
 export async function GET(request: Request) {
@@ -39,8 +40,9 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  if (!isTuyaConfigured()) {
-    return NextResponse.json({ error: tuyaConfigError() }, { status: 503 });
+  const configError = tuyaLocalConfigError();
+  if (configError) {
+    return NextResponse.json({ error: configError }, { status: 503 });
   }
 
   let input: Record<string, unknown>;
@@ -50,17 +52,13 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Body không phải JSON" }, { status: 400 });
   }
 
-  const tuyaDeviceId = typeof input.tuyaDeviceId === "string" ? input.tuyaDeviceId.trim() : "";
   const switchCode = typeof input.switchCode === "string" ? input.switchCode.trim() : "";
 
-  if (!tuyaDeviceId || !switchCode || typeof input.on !== "boolean") {
-    return NextResponse.json(
-      { error: "Cần tuyaDeviceId, switchCode và on (true/false)" },
-      { status: 422 },
-    );
+  if (!switchCode || typeof input.on !== "boolean") {
+    return NextResponse.json({ error: "Cần switchCode và on (true/false)" }, { status: 422 });
   }
 
-  const result = await setSwitch(tuyaDeviceId, switchCode, input.on);
+  const result = await setSwitch(switchCode, input.on);
   if (!result.ok) {
     return NextResponse.json({ error: result.error }, { status: 502 });
   }

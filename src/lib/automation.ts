@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { isMetric, type Metric } from "@/lib/metrics";
-import { setSwitch } from "@/lib/tuya";
+import { setSwitch } from "@/lib/tuya-local";
 import { decide } from "@/lib/automation-rules";
 
 /**
@@ -62,7 +62,7 @@ export async function evaluateAutomations(
       continue;
     }
 
-    const result = await setSwitch(rule.tuyaDeviceId, rule.switchCode, decision.on);
+    const result = await setSwitch(rule.switchCode, decision.on);
 
     if (!result.ok) {
       // Giu nguyen isOn va bo dem: lan ingest sau se thu lai ngay, vi dieu kien
