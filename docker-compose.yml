@@ -2,26 +2,23 @@ services:
   app:
     build: .
     restart: unless-stopped
-    # Nap ca .env vao container. Them bien moi (TELEGRAM_*, TUYA_*, ...) thi chi
-    # sua .env, khong phai khai bao lai o day nua.
+    # Ca 3 service doc chung .env.production. Them bien moi thi chi sua file do.
     #
-    # Doi lai: cloudflared moi la thang can TUNNEL_TOKEN, gio app cung nhin thay.
+    # Compose chi tu doc file ten `.env` de dien ${...}, nen file nay co chu y
+    # KHONG dung ${...} nao: go `docker compose ...` nhu thuong, khong can
+    # --env-file. Hai viec ${...} tung lam da chuyen cho khac:
+    #   - TZ mac dinh   -> ENV trong Dockerfile
+    #   - thieu CRON_SECRET thi dung ngay -> docker-entrypoint.sh
+    #
+    # Doi lai: cloudflared va cron cung nhin thay moi bien (TUYA_*, TELEGRAM_*).
     # Cung mot host, cung mot nguoi quan tri nen chap nhan duoc.
-    env_file: .env
+    env_file: .env.production
     environment:
-      # Ba bien duoi VAN phai o day. `environment` thang `env_file`, va ca ba
-      # deu can thang gia tri trong .env.
-      #
-      # DATABASE_URL trong .env tro toi ./dev.db -- dung cho cac script chay
+      # DATABASE_URL trong file env tro toi ./dev.db -- dung cho cac script chay
       # ngoai container. Trong container thi DB bat buoc nam tren volume /data,
       # khong thi no roi vao lop ghi cua image va bay sach moi lan rebuild.
+      # `environment` thang `env_file` nen ghi de duoc.
       DATABASE_URL: file:/data/dev.db
-      # Giu default: VPS thuong chay UTC, khong dat thi tin Telegram lech 7 tieng.
-      TZ: ${TZ:-Asia/Ho_Chi_Minh}
-      # Giu `:?` de `docker compose up` dung ngay voi thong bao ro rang khi thieu.
-      # Chi dua vao env_file thi app van khoi dong binh thuong, chi la route cron
-      # am tham tra 500 -- kieu hong ma phai vai ngay sau moi phat hien.
-      CRON_SECRET: ${CRON_SECRET:?can dat CRON_SECRET trong .env}
     volumes:
       - db:/data
     # KHONG khai bao `ports`. App chi ton tai trong mang noi bo cua compose nen
@@ -47,11 +44,10 @@ services:
     image: cloudflare/cloudflared:latest
     restart: unless-stopped
     command: tunnel --no-autoupdate run
-    environment:
-      # Token cua tunnel kieu remotely-managed, lay o Zero Trust dashboard.
-      # Public hostname cua tunnel tro vao http://app:3000 -- `app` la ten
-      # service, Docker DNS tu phan giai trong mang cua compose.
-      TUNNEL_TOKEN: ${TUNNEL_TOKEN:?can dat TUNNEL_TOKEN trong .env}
+    # Doc TUNNEL_TOKEN: token cua tunnel kieu remotely-managed, lay o Zero Trust
+    # dashboard. Public hostname cua tunnel tro vao http://app:3000 -- `app` la
+    # ten service, Docker DNS tu phan giai trong mang cua compose.
+    env_file: .env.production
     depends_on:
       app:
         condition: service_healthy
@@ -68,8 +64,8 @@ services:
   cron:
     image: curlimages/curl:latest
     restart: unless-stopped
-    environment:
-      CRON_SECRET: ${CRON_SECRET:?}
+    # Chi can CRON_SECRET.
+    env_file: .env.production
     entrypoint: ["/bin/sh", "-c"]
     command:
       - |

@@ -10,7 +10,7 @@ Số liệu công khai, phần cấu hình nằm sau Cloudflare Access.
 ESP32-S3  ──HTTPS──►  Cloudflare  ──tunnel──►  ┌─ app (Next.js) ──► SQLite (volume)
  SHT31 + SCD30         Access                  │      │
  1 bản tin/phút                                │      ├──► Telegram
-                                               │      └──► Tuya Cloud ──► công tắc
+                                               │      └──► LAN ──► ổ cắm Tuya
                                                ├─ cloudflared
  Trình duyệt  ────────►                        └─ cron (mỗi 2 phút)
 ```
@@ -54,7 +54,7 @@ node scripts/test-automation.mjs   # máy trạng thái bật/tắt, không cầ
 ## Triển khai
 
 ```bash
-cp .env.example .env          # điền cả TUNNEL_TOKEN
+cp .env.example .env.production   # Docker đọc file này. Điền cả TUNNEL_TOKEN, TUYA_LOCAL_*
 docker compose up -d --build
 docker compose logs -f app
 ```
@@ -95,8 +95,9 @@ src/lib/
   notify.ts                   quyết định khi nào gửi, soạn nội dung
   telegram.ts                 gửi tin, có ngắt mạch
   automation-rules.ts         luật bật/tắt, hàm thuần, không import gì
-  automation.ts               áp luật lên DB rồi gọi Tuya
-  tuya.ts                     ký request Tuya Cloud, không bao giờ throw
+  automation.ts               áp luật lên DB rồi gọi tuya-local
+  tuya-local.ts               bật/tắt ổ cắm qua LAN (giao thức 3.5), không bao giờ throw
+  tuya.ts                     ký request Tuya Cloud, chỉ còn cho dropdown ở admin
   readings.ts                 truy vấn + gộp nhóm theo thời gian
   breach.ts                   đối chiếu giá trị hiện tại với ngưỡng
 ```

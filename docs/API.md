@@ -116,14 +116,28 @@ Cấu hình ở `/admin/devices/[id]`, mục **Hành động thông minh**. Khô
 
 ### Cấu hình
 
+Lệnh bật/tắt đi **thẳng qua LAN** tới ổ cắm (`src/lib/tuya-local.ts`), không qua Tuya Cloud. Máy chạy app phải cùng mạng LAN với ổ cắm.
+
 ```bash
-# .env
+# .env.production
+TUYA_LOCAL_IP=192.168.1.13      # đặt IP cố định cho MAC của ổ cắm ở router
+TUYA_LOCAL_KEY='...'            # 16 ký tự, bọc nháy đơn vì key hay có dấu #
+```
+
+- **Chỉ cho một ổ cắm.** Mọi hành động đều gửi tới `TUYA_LOCAL_IP`, bất kể `tuyaDeviceId` trong DB.
+- **Chỉ giao thức 3.5**, bản mà ổ cắm hiện tại dùng. Ổ cắm làm ngơ mọi bản tin 3.3 / 3.4.
+- **`local_key` chỉ lấy được qua cloud** (`GET /v2.0/cloud/thing/{device_id}`, trường `local_key`), nhưng chỉ cần lấy một lần. Key **đổi khi xoá ổ cắm khỏi app Tuya rồi ghép lại** — lúc đó lệnh báo "không trả lời bắt tay", vì sai key thì ổ cắm im lặng chứ không báo lỗi.
+- Mã công tắc đổi sang số DP theo quy ước của Tuya: `switch_N` là DP `N`. Mã khác thì báo lỗi ngay.
+
+Bỏ trống thì app chạy bình thường, chỉ không bật/tắt được.
+
+Tuya Cloud giờ **chỉ còn dùng cho nút "Lấy công tắc"** (bên dưới), và là tuỳ chọn:
+
+```bash
 TUYA_ACCESS_ID=...          # iot.tuya.com -> Cloud -> Development -> project -> Overview
 TUYA_ACCESS_SECRET=...
 TUYA_REGION=sg              # cn | us | ueaz | eu | weaz | in | sg
 ```
-
-Bỏ trống thì app chạy bình thường, chỉ không điều khiển được. **Device ID của công tắc không nằm trong `.env`** — nó ở trong DB (bảng `Automation`), nhập qua giao diện, nên thêm thiết bị thứ hai không phải sửa `.env` và redeploy.
 
 Vùng phải đúng data center mà tài khoản app Tuya đăng ký, không phải nơi bạn đang ngồi. Sai vùng thì Tuya trả `1106 permission deny` chứ không nói là sai vùng.
 
@@ -137,7 +151,7 @@ Vùng phải đúng data center mà tài khoản app Tuya đăng ký, không ph�
 
 Ba điểm dễ mất khi sửa lại, đều nằm ở `src/lib/automation-rules.ts`:
 
-- **Chỉ ra lệnh khi đổi trạng thái.** `Automation.isOn` nhớ trạng thái của lệnh gần nhất gửi thành công. Không có nó thì mỗi bản tin ESP32 (1 phút/lần) là một lần gọi API Tuya — và nếu bạn tắt quạt bằng app Tuya thì phút sau nó tự bật lại.
+- **Chỉ ra lệnh khi đổi trạng thái.** `Automation.isOn` nhớ trạng thái của lệnh gần nhất gửi thành công. Không có nó thì mỗi bản tin ESP32 (1 phút/lần) là một lần gửi lệnh tới ổ cắm — và nếu bạn tắt quạt bằng app Tuya thì phút sau nó tự bật lại.
 - **Hai mốc phải lệch nhau** (`offBelow < onAbove`, server ép). Khoảng giữa là vùng giữ nguyên. Chung một mốc thì số liệu dao quanh mốc đó sẽ làm quạt bật tắt liên tục.
 - **Rơi vào vùng giữa là mất tính liên tục** → bộ đếm bị xoá, lần vượt sau đếm lại từ đầu. Giống cách `Alert` đóng khi hết vượt ngưỡng.
 
@@ -157,13 +171,13 @@ Response của ingest có thêm khoá `automations`:
 
 `isOn` giữ nguyên nên lần ingest sau thử lại ngay, và lý do được ghi vào `Automation.lastError` để giao diện hiện ra — thay vì để bạn nhìn cái quạt đứng im mà không biết vì sao. Xoá về null khi gửi được.
 
-Không có ngắt mạch như `telegram.ts`, có chủ ý: `setSwitch` chỉ được gọi khi **đổi** trạng thái, nên lúc chạy bình thường đường ingest không tốn lần gọi mạng nào. Chỉ khi Tuya sập đúng lúc đang cần đổi trạng thái thì mỗi bản tin mới phải chờ thêm 4 giây (`TIMEOUT_MS`). Nếu về sau thấy ingest chậm thật thì phải thêm ngắt mạch.
+Không có ngắt mạch như `telegram.ts`, có chủ ý: `setSwitch` chỉ được gọi khi **đổi** trạng thái, nên lúc chạy bình thường đường ingest không tốn lần gọi mạng nào. Chỉ khi ổ cắm không trả lời đúng lúc đang cần đổi trạng thái thì mỗi bản tin mới phải chờ thêm tối đa 4 giây (`TIMEOUT_MS`). Lúc bình thường một lệnh qua LAN mất khoảng 0,1–0,3 giây. Nếu về sau thấy ingest chậm thật thì phải thêm ngắt mạch.
 
 ### Chọn mã công tắc
 
-Nút **Lấy công tắc** gọi `GET /api/admin/tuya?tuyaDeviceId=...` → `/v1.0/iot-03/devices/{id}/functions`, lọc lấy các lệnh kiểu `Boolean` rồi đổ vào dropdown. Gọi không được (chưa cấu hình khoá, sai vùng, sai Device ID) thì ô đó tự quay về dạng gõ tay.
+Nút **Lấy công tắc** gọi `GET /api/admin/tuya?tuyaDeviceId=...` → Tuya **Cloud** `/v1.0/iot-03/devices/{id}/functions`, lọc lấy các lệnh kiểu `Boolean` rồi đổ vào dropdown. Gọi không được (chưa cấu hình khoá cloud, hết hạn, sai vùng, sai Device ID) thì ô đó tự quay về dạng gõ tay.
 
-Nút **Thử bật / Thử tắt** gửi lệnh ngay. Đây là thứ duy nhất chứng minh được ba thứ cùng đúng một lúc: khoá API, vùng, và mã công tắc. Gõ nhầm `switch_1` trong khi thiết bị dùng `switch` thì Tuya vẫn trả `success: true`, quạt không nhúc nhích, và không có gì để lần ra.
+Nút **Thử bật / Thử tắt** gửi lệnh ngay **qua LAN**, đúng đường mà hành động tự động dùng (`POST /api/admin/tuya` với `{ switchCode, on }`). Đây là thứ duy nhất chứng minh được ba thứ cùng đúng một lúc: IP, `local_key`, và mã công tắc.
 
 ### Kiểm thử
 
@@ -262,20 +276,22 @@ SQLite qua `better-sqlite3` cần ổ đĩa ghi được và chạy được nat
 ## Docker
 
 ```bash
-# .env cần có: CRON_SECRET, TUNNEL_TOKEN, TELEGRAM_*, TUYA_*, TZ
+# .env.production cần có: CRON_SECRET, TUNNEL_TOKEN, TELEGRAM_*, TUYA_LOCAL_*, TZ
 docker compose up -d --build
 docker compose logs -f app
 ```
 
-Service `app` dùng `env_file: .env` nên **thêm biến mới chỉ cần sửa `.env`**, không phải khai báo lại trong compose. Ba ngoại lệ vẫn nằm ở khối `environment` vì `environment` thắng `env_file` và cả ba đều cần thắng:
+Docker đọc **`.env.production`**, còn `.env` chỉ dành cho `pnpm dev` và script chạy ngoài container. Cả 3 service dùng `env_file: .env.production` nên **thêm biến mới chỉ cần sửa file đó**, không phải khai báo lại trong compose.
 
-| Biến | Vì sao không để `env_file` lo |
+Compose chỉ tự đọc file tên `.env` để điền `${...}`, nên `docker-compose.yml` **cố ý không dùng `${...}` nào** — gõ `docker compose ...` như thường, không cần `--env-file`. Những việc `${...}` từng làm đã chuyển chỗ:
+
+| Biến | Xử lý ở đâu |
 |---|---|
-| `DATABASE_URL` | `.env` trỏ `./dev.db` cho script chạy ngoài container. Trong container mà không ghi đè thành `/data/dev.db` thì DB rơi vào lớp ghi của image và bay sạch mỗi lần rebuild |
-| `TZ` | Cần default `Asia/Ho_Chi_Minh`. VPS thường chạy UTC, thiếu là tin Telegram lệch 7 tiếng |
-| `CRON_SECRET` | `:?` làm `docker compose up` dừng ngay với thông báo rõ ràng. Chỉ dựa vào `env_file` thì app vẫn khởi động, chỉ là route cron âm thầm trả 500 |
+| `DATABASE_URL` | Khối `environment` của `app` ghi đè thành `/data/dev.db` (`environment` thắng `env_file`). File env trỏ `./dev.db` cho script chạy ngoài container; không ghi đè thì DB rơi vào lớp ghi của image và bay sạch mỗi lần rebuild |
+| `TZ` | Default `Asia/Ho_Chi_Minh` nằm ở `ENV` trong Dockerfile; giá trị trong file env vẫn thắng. VPS thường chạy UTC, thiếu là tin Telegram lệch 7 tiếng |
+| `CRON_SECRET` | `docker-entrypoint.sh` kiểm, thiếu thì `app` dừng ngay với thông báo rõ ràng. Không kiểm thì app vẫn khởi động, chỉ là route cron âm thầm trả 500 |
 
-Đánh đổi: `cloudflared` mới là service cần `TUNNEL_TOKEN`, giờ `app` cũng nhìn thấy. Cùng một host, cùng một người quản trị nên chấp nhận được.
+Đánh đổi: `cloudflared` và `cron` cũng nhìn thấy mọi biến (`TUYA_*`, `TELEGRAM_*`). Cùng một host, cùng một người quản trị nên chấp nhận được.
 
 Ba service:
 

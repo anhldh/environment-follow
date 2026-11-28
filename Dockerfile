@@ -35,6 +35,9 @@ FROM base AS runner
 ENV NODE_ENV=production
 ENV NEXT_TELEMETRY_DISABLED=1
 ENV DATABASE_URL=file:/data/dev.db
+# Mac dinh khi .env.production khong dat TZ: VPS thuong chay UTC, thieu la tin
+# Telegram lech 7 tieng. Bien trong env_file van thang gia tri nay.
+ENV TZ=Asia/Ho_Chi_Minh
 
 # curl cho healthcheck cua compose; openssl cho engine cua Prisma.
 RUN apt-get update \
